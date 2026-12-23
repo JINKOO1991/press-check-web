@@ -1,0 +1,38 @@
+{
+  "name": "press-check-web",
+  "version": "0.1.0",
+  "description": "한국어 기사를 내보내기 전에 분쟁이 될 만한 표현을 찾고 고칠 문장을 제안합니다. 법률 자문이 아닙니다. Reviews Korean news drafts before publication and suggests minimal edits. Not legal advice.",
+  "author": {
+    "name": "press-check contributors"
+  },
+  "homepage": "https://github.com/JINKOO1991/press-check",
+  "repository": "https://github.com/JINKOO1991/press-check",
+  "license": "MIT",
+  "keywords": [
+    "journalism",
+    "korean",
+    "press-arbitration",
+    "defamation",
+    "editing",
+    "newsroom"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "press-check (기사 분쟁 검토)",
+    "shortDescription": "Korean news dispute check",
+    "longDescription": "Paste a Korean news draft. press-check lists expressions that may lead to a press dispute, explains why, suggests a minimal edit for each, and returns the edited article. It searches bundled Korean court decisions and does not connect to the internet. For journalists and editors. Not legal advice.\n\n기사를 붙여 넣으면 분쟁이 될 만한 표현과 이유, 고칠 문장을 표로 보여 주고 고친 기사를 만듭니다. 법률 자문이 아닙니다.",
+    "developerName": "press-check contributors",
+    "category": "Productivity",
+    "capabilities": [
+      "Review news drafts",
+      "Suggest minimal edits"
+    ],
+    "defaultPrompt": [
+      "이 기사 내보내기 전에 검토해 줘."
+    ],
+    "websiteURL": "https://github.com/JINKOO1991/press-check",
+    "supportURL": "https://github.com/JINKOO1991/press-check/issues",
+    "logo": "./assets/icon.png",
+    "composerIcon": "./assets/icon.png"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "press-check-web",
+  "owner": {
+    "name": "press-check contributors"
+  },
+  "description": "한국어 기사를 내보내기 전에 분쟁이 될 만한 표현을 찾고 고칠 문장을 제안합니다. 법률 자문이 아닙니다. Reviews Korean news drafts before publication and suggests minimal edits. Not legal advice.",
+  "plugins": [
+    {
+      "name": "press-check-web",
+      "displayName": "기사 분쟁 검토",
+      "source": "./plugins/press-check-web",
+      "description": "한국어 기사를 내보내기 전에 분쟁이 될 만한 표현을 찾고 고칠 문장을 제안합니다. 법률 자문이 아닙니다. Reviews Korean news drafts before publication and suggests minimal edits. Not legal advice."
+    }
+  ]
+}
