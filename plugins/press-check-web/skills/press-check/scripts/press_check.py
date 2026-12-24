@@ -16,6 +16,7 @@ import io
 import json
 import lzma
 import os
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -36,6 +37,7 @@ from press_review import config, corpus_sqlite, mcp_server, review  # noqa: E402
 TOOLS = ("prepare_article", "search_cases", "submit_report", "explain_finding", "build_revision", "corpus_status")
 SAVING_TOOLS = ("prepare_article", "submit_report")
 KEEP_SECONDS = 30 * 60
+OWN = "own-"                                        # 이 실행 파일이 쓰는 중인 임시 파일(원고 상태, 색인)의 머리말. 옮겨 온 입력 파일과 가른다
 
 
 class Stop(Exception):
@@ -68,27 +70,84 @@ def one_at_a_time(work: Path):
 
 
 def clean(work: Path) -> None:
-    """보관 시간이 지난 입력 파일과, 실행이 중간에 끊겨 남은 임시 파일을 지운다. 두 폴더 밖의 파일은 건드리지 않는다."""
-    for p in [*sub_dir(work, "input").rglob("*"), *sub_dir(work, "tmp").iterdir()]:
+    """보관 시간이 지난 입력 파일과, 실행이 중간에 끊겨 남은 임시 파일을 지운다. 두 폴더 밖의 파일은 건드리지 않는다.
+    쓰다 만 파일(OWN)은 잠금을 잡은 지금 쓰는 실행이 없으므로 바로 지운다. 앞선 원고가 새 파일 시각으로 다시 30분 남지 않는다. 잠금이 없는 Windows 에서는 30분을 기다린다."""
+    tmp = sub_dir(work, "tmp")
+    for p in [*sub_dir(work, "input").rglob("*"), *tmp.iterdir()]:
         try:
-            if not p.is_dir() and time.time() - p.lstat().st_mtime > KEEP_SECONDS:
+            if not p.is_dir() and (fcntl and p.parent == tmp and p.name.startswith(OWN) or time.time() - p.lstat().st_mtime > KEEP_SECONDS):
                 p.unlink()
         except FileNotFoundError:
             pass
 
 
-def _is_pinned(p: Path) -> bool:
-    if not p.is_file() or p.stat().st_size != config.BUNDLE_PIN_SIZE:
-        return False
+def _digest(p: Path) -> str:
     digest = hashlib.sha256()
     with p.open("rb") as f:
         while chunk := f.read(1 << 20):
             digest.update(chunk)
-    return digest.hexdigest() == config.BUNDLE_PIN_SHA256
+    return digest.hexdigest()
+
+
+def _is_pinned(p: Path) -> bool:
+    return p.is_file() and p.stat().st_size == config.BUNDLE_PIN_SIZE and _digest(p) == config.BUNDLE_PIN_SHA256
+
+
+def _index_from_text(work: Path, listing: Path) -> Path:
+    """압축 파일을 받지 않는 서비스용 묶음(build.py --skill-zip): 판례 글 파일(JSON)로 검색 색인을 처음 한 번 만든다.
+    색인 파일의 바이트는 SQLite 판본마다 달라서, 글 파일은 목록의 해시와 견주고 만든 색인은 옆에 적어 둔 해시와 견준다.
+    목록은 어느 색인에서 나왔는지를 코드의 고정값과 견준다. 만든 색인의 폴더는 목록마다 달라, 이전 판의 파일이 섞이거나 남아도 그 판례로 답하지 않는다."""
+    broken = Stop("판례 자료 파일이 빠졌거나 손상됐습니다. 지우고 다시 추가해 주세요.")
+    raw = listing.read_bytes()
+    try:
+        info = json.loads(raw)
+        if info["index_sha256"] != config.BUNDLE_PIN_SHA256:
+            raise broken
+    except (ValueError, KeyError, TypeError):
+        raise broken from None
+    index = work / "data" / f"{hashlib.sha256(raw).hexdigest()[:16]}-text"
+    target, mark = index / config.BUNDLE_PIN_FILENAME, index / "sha256"
+    if target.is_file() and mark.is_file() and mark.read_text() == _digest(target):
+        return target
+    config.private_mkdir(index)
+    fd, tmp = tempfile.mkstemp(prefix=OWN, dir=sub_dir(work, "tmp"))
+    os.close(fd)
+    c = corpus_sqlite
+    try:
+        fts = c.fts_trigram_available()             # 없으면 두 글자 검색만으로 돈다(corpus_sqlite)
+        with contextlib.closing(sqlite3.connect(tmp)) as db:
+            db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;" + c._INDEX_SCHEMA + (c._FTS_SCHEMA if fts else ""))
+            for name, sha in info["files"].items():
+                raw = (listing.parent / name).read_bytes()
+                if hashlib.sha256(raw).hexdigest() != sha:
+                    raise ValueError(name)
+                for p in json.loads(raw):
+                    rid, tags, cites, keys = p["rid"], p.pop("tags"), p.pop("cites"), p.pop("case_keys")
+                    db.execute(f"INSERT INTO passages({','.join(p)}) VALUES ({','.join('?' * len(p))})", tuple(p.values()))
+                    db.executemany("INSERT INTO passage_risk(rid, channel) VALUES (?,?)", [(rid, x) for x in json.loads(p["risk_channels"])])
+                    db.executemany("INSERT INTO case_numbers(norm, rid) VALUES (?,?)", [(x, rid) for x in keys])
+                    db.executemany("INSERT INTO cites(cite, rid) VALUES (?,?)", [(x, rid) for x in cites])
+                    db.executemany("INSERT INTO bigram_terms(gram, rid, n, ne) VALUES (?,?,?,?)",
+                                   [(g, rid, n, ne) for g, (n, ne) in sorted(c.bigram_counts(p["text"] + " " + tags).items())])
+                    if fts:
+                        db.execute("INSERT INTO passages_fts(rowid, text, tags) VALUES (?,?,?)", (rid, c.norm_text(p["text"]), tags))
+            db.executemany("INSERT INTO meta(key, value) VALUES (?,?)", {**info["meta"], "fts_trigram": str(int(fts))}.items())
+            db.commit()
+        mark.unlink(missing_ok=True)
+        os.replace(tmp, target)
+        mark.write_text(_digest(target))
+    except (ValueError, KeyError, FileNotFoundError):
+        raise broken from None
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return target
 
 
 def open_corpus(work: Path):
     """묶음에 나누어 든 압축 색인을 처음 한 번 이어 풀고, 코드에 고정한 해시·크기와 같을 때만 연다. 판본마다 폴더가 달라 다른 판본의 색인을 열지 않는다."""
+    if (listing := HERE / "data" / "cases.json").is_file():
+        return corpus_sqlite.SqliteCorpus(_index_from_text(work, listing))
     index = work / "data" / config.BUNDLE_PIN_SHA256[:16]
     target = index / config.BUNDLE_PIN_FILENAME
     if not _is_pinned(target):
@@ -97,7 +156,7 @@ def open_corpus(work: Path):
         if not parts:
             raise Stop("판례 자료 파일이 묶음에 없습니다. 플러그인을 지우고 다시 추가해 주세요.")
         packed = io.BytesIO(b"".join(p.read_bytes() for p in parts))
-        fd, tmp = tempfile.mkstemp(dir=sub_dir(work, "tmp"))
+        fd, tmp = tempfile.mkstemp(prefix=OWN, dir=sub_dir(work, "tmp"))
         try:
             digest, size = hashlib.sha256(), 0
             with os.fdopen(fd, "wb") as out, lzma.open(packed) as src:
@@ -136,7 +195,7 @@ def save_store(store, work: Path) -> None:
     if not len(store):
         state.unlink(missing_ok=True)
         return
-    fd, tmp = tempfile.mkstemp(dir=sub_dir(work, "tmp"))      # mkstemp 는 0600 으로 만든다
+    fd, tmp = tempfile.mkstemp(prefix=OWN, dir=sub_dir(work, "tmp"))      # mkstemp 는 0600 으로 만든다
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(store._items, f, ensure_ascii=False)

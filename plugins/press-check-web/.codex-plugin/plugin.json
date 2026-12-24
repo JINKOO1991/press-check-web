@@ -1,6 +1,6 @@
 {
   "name": "press-check-web",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "한국어 기사를 내보내기 전에 분쟁이 될 만한 표현을 찾고 고칠 문장을 제안합니다. 법률 자문이 아닙니다. Reviews Korean news drafts before publication and suggests minimal edits. Not legal advice.",
   "author": {
     "name": "press-check contributors"
@@ -28,7 +28,8 @@
       "Suggest minimal edits"
     ],
     "defaultPrompt": [
-      "이 기사 내보내기 전에 검토해 줘."
+      "이 기사 내보내기 전에 검토해 줘.",
+      "이 취재 메모로 기사 써 줘."
     ],
     "websiteURL": "https://github.com/JINKOO1991/press-check",
     "supportURL": "https://github.com/JINKOO1991/press-check/issues",
